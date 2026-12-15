@@ -1,12 +1,13 @@
 // Service worker: precache the app shell, then network first with cache fallback.
 // Bump VERSION whenever any app file changes so old caches are dropped.
-const VERSION = 'elab-v9';
+const VERSION = 'elab-v11';
 const FILES = [
   './',
   'index.html',
   'styles.css',
   'manifest.json',
   'js/app.js',
+  'js/ai.js',
   'js/i18n.js',
   'js/store.js',
   'js/ui/boardView.js',

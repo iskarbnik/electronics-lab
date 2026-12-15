@@ -22,7 +22,6 @@ let pageName = '';
 let loadError = false;
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const SOON = ['soon.sandbox', 'soon.esp'];
 
 const badgeCtx = () => makeCtx({ lessons: LESSONS, ardLessons: ARDUINO_LESSONS, espLessons: ESP32_LESSONS, challengeIds: CHALLENGES.map(c => c.id), isDone: store.isDone, ardDone: id => ardProgress.isDone(id), getFlag: store.getFlag });
 
@@ -81,8 +80,6 @@ function renderHome() {
       <li><a class="lrow" href="#/tools"><span class="num">Ω</span><span class="lbody"><b>${esc(t('tools.title'))}</b><span>${esc(t('tools.sum'))}</span></span></a></li>
       <li><a class="lrow" href="#/parts"><span class="num">?</span><span class="lbody"><b>${esc(t('parts.title'))}</b><span>${esc(t('parts.sum'))}</span></span></a></li>
     </ol>
-    <h2 class="dim">${esc(t('home.next'))}</h2>
-    <ul class="soon">${SOON.map(k => `<li>${esc(t(k))}</li>`).join('')}</ul>
     <button class="btn ghost reset" type="button">${esc(t('home.reset'))}</button>
   </div>`;
   app.querySelectorAll('[data-lang]').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
