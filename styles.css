@@ -399,3 +399,31 @@ html[dir="rtl"] .hsec .chev { transform: scaleX(-1); }
 .hcount { font: 700 .85rem var(--mono); color: var(--muted); }
 .hsec > .lessons, .hsec > .err { padding: 0 10px 12px; }
 @media (prefers-reduced-motion: reduce) { .hsec .chev { transition: none; } }
+
+/* ---------- instruments (bench pages and the sandbox's instrument panel) ---------- */
+.bench { display: flex; flex-direction: column; gap: 10px; }
+.bpanel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+.bpanel[hidden] { display: none; }
+.bpanel .bh { margin: 0; font-size: 1rem; }
+.bctl { display: flex; flex-direction: column; gap: 4px; }
+.bl { font-size: .85rem; color: var(--muted); }
+.bnote { margin: 0; font-size: .88rem; color: var(--muted); }
+.bwarn { margin: 0; font-size: .9rem; color: #ffb4b4; background: #3a1d22; border: 1px solid #7a3039; border-radius: 10px; padding: 6px 10px; }
+.bwarn[hidden] { display: none; }
+.mread { font: 700 2rem/1.2 var(--mono); color: var(--amber); background: #0b1410; border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; text-align: end; min-height: 3.2rem; }
+.pdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-inline-end: 6px; vertical-align: middle; border: 1px solid #fff; }
+.pdot.red { background: #ff4136; } .pdot.black { background: #111; } .pdot.a { background: #ffb224; } .pdot.b { background: #4ad6ff; }
+.probe.a .probedot { fill: #ffb224; stroke: #fff; stroke-width: 2; }
+.probe.b .probedot { fill: #4ad6ff; stroke: #fff; stroke-width: 2; }
+.scopezero { stroke: #5f8f75; stroke-width: 1; stroke-dasharray: 4 4; }
+.genbody { fill: #1d2a3a; stroke: #4aa3ff; stroke-width: 1.5; }
+.genwave { fill: none; stroke: #4ad6ff; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.btips { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 6px; font-size: .92rem; }
+.bintro .gtext { margin: 0; }
+.benchpage .openb { flex: none; padding: 0 12px; }
+.benchindex .toolsbody > p { margin: 0; }
+@media (max-width: 899px) {
+  /* phone: the board stays in view while you scroll the instrument panels, so probes can be placed */
+  .benchpage .lableft { display: contents; }
+  .benchpage .labboard { position: sticky; top: 0; z-index: 3; background: var(--bg); box-shadow: 0 6px 12px rgba(0, 0, 0, .45); }
+}

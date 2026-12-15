@@ -1,10 +1,11 @@
 // Sandbox: the whole parts box on one breadboard. Also hosts the challenges (a goal and a live checker).
 import { t, L, ltr, bidi, onLang } from '../i18n.js';
-import { newCircuit, addComp, removeComp, getComp, usedHoles, simulate, voltageBetween, clone } from '../sim/circuit.js';
+import { newCircuit, addComp, removeComp, getComp, usedHoles, simulate, clone } from '../sim/circuit.js';
 import { parseHole, stripOf, nearestHole, COLS } from '../sim/board.js';
 import { fmt, fmtF } from '../sim/format.js';
 import { createBoardView, hitComp } from './boardView.js';
-import { createScope } from './scope.js';
+import { createBench } from '../sim/bench.js';
+import { createBenchPanel } from './benchPanel.js';
 import { createTutor } from './tutorPanel.js';
 import * as store from '../store.js';
 
@@ -15,8 +16,8 @@ const KEY = 'elab.sandbox.current', KEY_SLOTS = 'elab.sandbox.slots';
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } };
 
-const TOOLS = ['select', 'wire', 'resistor', 'led', 'button', 'switch', 'pot', 'capacitor', 'diode', 'transistor', 'gate'];
-const PREFIX = { wire: 'W', resistor: 'R', led: 'D', button: 'S', switch: 'S', pot: 'P', capacitor: 'C', diode: 'V', transistor: 'Q', gate: 'G' };
+const TOOLS = ['select', 'wire', 'resistor', 'led', 'button', 'switch', 'pot', 'capacitor', 'diode', 'transistor', 'gate', 'siggen'];
+const PREFIX = { wire: 'W', resistor: 'R', led: 'D', button: 'S', switch: 'S', pot: 'P', capacitor: 'C', diode: 'V', transistor: 'Q', gate: 'G', siggen: 'SG' };
 const R_CHIPS = [100, 220, 330, 470, 1000, 2200, 4700, 10000, 47000, 100000];
 const C_CHIPS = [1e-5, 1e-4, 4.7e-4, 1e-3, 2.2e-3];
 const LED_COLORS = ['red', 'yellow', 'green', 'blue', 'white'];
@@ -60,44 +61,44 @@ export function mountSandbox(root, opts = {}) {
       <section class="labcol">
         <div class="guide chbox" hidden></div>
         <div class="sbrow batrow"><span class="batl"></span><div class="chips batchips"></div></div>
-        <div class="sbrow"><button class="tbtn meterbtn" type="button" aria-pressed="false"></button><div class="meterread" dir="ltr"></div></div>
-        <details class="scopebox"><summary class="scopesum"></summary><div class="scopehost"></div></details>
         <div class="sbrow sbtools">
           <label class="exlbl"><span class="extxt"></span><select class="exsel"><option value="" hidden></option></select></label>
           <button class="btn small ghost clearb" type="button"></button>
         </div>
         <div class="sbrow slots"><select class="slotsel"></select><button class="btn small saveb" type="button"></button><button class="btn small loadb" type="button"></button><span class="slotmsg muted"></span></div>
+        <div class="benchhost"></div>
       </section>
     </div>`;
   root.append(el);
   const q = s => el.querySelector(s);
   const E = {
     title: q('h1'), sub: q('.lstep'), tutorbtn: q('.tutorbtn'), banner: q('.banner'), tools: q('.tools'), opts: q('.toolopts'), hint: q('.labhint'), card: q('.partcard'),
-    chbox: q('.chbox'), batl: q('.batl'), batchips: q('.batchips'), meterBtn: q('.meterbtn'), meterRead: q('.meterread'), scopeBox: q('.scopebox'), scopeSum: q('.scopesum'),
+    chbox: q('.chbox'), batl: q('.batl'), batchips: q('.batchips'), 
     exlbl: q('.extxt'), sel: q('.exsel'), clearb: q('.clearb'), slotsel: q('.slotsel'), saveb: q('.saveb'), loadb: q('.loadb'), slotmsg: q('.slotmsg'),
   };
 
   // ---------- state ----------
+  let saved = null;
   const loadCurrent = () => {
     if (ch) return ch.start();
-    try { const c = JSON.parse(lsGet(KEY) || 'null'); if (c && Array.isArray(c.comps) && c.comps.some(x => x.type === 'battery')) return c; } catch { /* fall through */ }
+    try { const c = JSON.parse(lsGet(KEY) || 'null'); if (c && Array.isArray(c.comps) && c.comps.some(x => x.type === 'battery')) { saved = c.bench || null; return { comps: c.comps }; } } catch { /* fall through */ }
     return powered(9);
   };
   let circuit = loadCurrent(), sim = simulate(circuit);
-  let tool = 'select', pending = null, selection = null, hintKey = '', meterOn = false, probes = { red: null, black: null };
-  let dirty = true, needDraw = true, last = performance.now(), solved = false, checkNote = null, hintShown = false, checkDue = true, scopeT = 0;
+  let tool = 'select', pending = null, selection = null, hintKey = '';
+  let dirty = true, needDraw = true, last = performance.now(), solved = false, checkNote = null, hintShown = false, checkDue = true;
+  const bench = createBench(() => circuit, saved || {});
   const opt = { wire: 'red', r: 470, led: 'red', cap: 1e-3, gate: 'and' };
-  const hasCap = () => circuit.comps.some(c => c.type === 'capacitor');
-  const scopeData = { t: [], a: [], b: [null] };
   const bat = () => getComp(circuit, 'BAT');
-  const persist = () => { if (!ch) lsSet(KEY, JSON.stringify({ comps: circuit.comps })); };
+  const persist = () => { if (!ch) lsSet(KEY, JSON.stringify({ comps: circuit.comps, bench: bench.snapshot() })); };
 
   const view = createBoardView(q('.bhost'), {
     onPress(id, down) { const c = getComp(circuit, id); if (!c || c.type !== 'button') return; c.props.pressed = down; changed(false); },
     onTap: pt => onTap(pt),
   });
   const tutor = createTutor(q('.sbboard'), () => ({ circuit, sim }));
-  const scope = createScope(q('.scopehost'));
+  const panel = createBenchPanel(q('.benchhost'), bench, { getCircuit: () => circuit, changed: () => changed(), onProbes: () => { dirty = true; needDraw = true; persist(); },
+    onArm: () => { const b = q('.sbboard'); if (b.getBoundingClientRect().top < 0) b.scrollIntoView({ block: 'start', behavior: 'smooth' }); } });
   q('.tutorbtn').addEventListener('click', () => tutor.toggle());
 
   // ---------- texts ----------
@@ -106,11 +107,11 @@ export function mountSandbox(root, opts = {}) {
     E.title.textContent = ch ? L(ch.title) : t('sb.title');
     E.sub.textContent = ch ? t('ch.title') : t('sb.sub');
     E.tutorbtn.firstElementChild.textContent = t('tutor.btn');
-    E.batl.textContent = t('sb.battery'); E.meterBtn.textContent = t('sb.meter'); E.scopeSum.textContent = t('sb.scope');
+    E.batl.textContent = t('sb.battery');
     E.exlbl.textContent = t('sb.examples'); E.clearb.textContent = t('sb.clear'); E.saveb.textContent = t('sb.save'); E.loadb.textContent = t('sb.load');
     E.sel.options[0].textContent = '';
     [...E.sel.options].slice(1).forEach((o, k) => { o.textContent = t(EXAMPLES[k][0]); });
-    renderSlots(); renderTools(); renderOpts(); renderHint(); renderCard(); renderBatChips(); renderChallenge();
+    panel.render(); renderSlots(); renderTools(); renderOpts(); renderHint(); renderCard(); renderBatChips(); renderChallenge();
     el.querySelector('.back').setAttribute('aria-label', t('lesson.homeAria'));
   }
   for (const [k] of EXAMPLES) { const o = document.createElement('option'); o.value = k; E.sel.append(o); }
@@ -160,17 +161,12 @@ export function mountSandbox(root, opts = {}) {
   function onTap(pt) {
     if (!pt) return;
     const hole = pt.hole || nearestHole(pt.x, pt.y, 10);
-    if (meterOn && hole && tool === 'select') return probeTap(hole);
+    if (hole && tool === 'select' && panel.tap(hole)) return;
     if (tool !== 'select' && hole) return placeTap(hole);
     const cid = pt.comp || (pt.hole ? null : hitComp(circuit, pt.x, pt.y, 10));
     const c = cid && getComp(circuit, cid);
     if (c && c.type === 'switch') { c.props.on = !c.props.on; changed(); }
     select(cid || null);
-  }
-  function probeTap(hole) {
-    if (probes.red && probes.black) probes = { red: hole, black: null };
-    else if (!probes.red) probes.red = hole; else probes.black = hole;
-    scopeData.t.length = 0; scopeData.a.length = 0; scopeT = 0; needDraw = true;
   }
   function placeTap(hole) {
     hintKey = '';
@@ -222,7 +218,7 @@ export function mountSandbox(root, opts = {}) {
   // ---------- examples, clear, slots ----------
   E.sel.addEventListener('change', () => { const ex = EXAMPLES.find(x => x[0] === E.sel.value); if (!ex) return; replaceCircuit(ex[1]()); E.sel.value = ''; });
   E.clearb.addEventListener('click', () => replaceCircuit(ch ? ch.start() : powered(bat()?.props.v ?? 9)));
-  function replaceCircuit(c) { circuit = c; selection = null; pending = null; probes = { red: null, black: null }; scopeData.t.length = 0; scopeData.a.length = 0; scopeT = 0; changed(); renderBatChips(); }
+  function replaceCircuit(c) { circuit = c; selection = null; pending = null; bench.clearProbes(); changed(); renderBatChips(); panel.render(); }
   const slots = () => { try { return JSON.parse(lsGet(KEY_SLOTS) || '{}') || {}; } catch { return {}; } };
   function renderSlots() {
     const cur = E.slotsel.value || '1', sl = slots();
@@ -233,8 +229,6 @@ export function mountSandbox(root, opts = {}) {
   E.saveb.addEventListener('click', () => { const sl = slots(); sl[E.slotsel.value] = { comps: clone(circuit).comps }; lsSet(KEY_SLOTS, JSON.stringify(sl)); renderSlots(); E.slotmsg.textContent = t('sb.saved'); });
   E.loadb.addEventListener('click', () => { const s = slots()[E.slotsel.value]; if (!s) return; replaceCircuit({ comps: clone(s).comps }); E.slotmsg.textContent = t('sb.loaded'); });
 
-  // ---------- meter ----------
-  E.meterBtn.addEventListener('click', () => { meterOn = !meterOn; E.meterBtn.setAttribute('aria-pressed', String(meterOn)); if (!meterOn) probes = { red: null, black: null }; needDraw = true; });
 
   // ---------- challenge ----------
   const done = () => store.getFlag('ch:' + ch.id);
@@ -263,27 +257,20 @@ export function mountSandbox(root, opts = {}) {
   // ---------- frame loop ----------
   function frame() {
     const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now;
-    if (hasCap()) { sim = simulate(circuit, { dt: Math.max(dt, 0.001), advance: true }); needDraw = true; checkDue = true; }
-    else if (dirty) { sim = simulate(circuit); needDraw = true; }
-    if (dirty) { for (const ev of sim.events) store.setFlag('burned', true); }
+    const timed = circuit.comps.some(c => c.type === 'capacitor' || c.type === 'siggen');
+    sim = bench.tick(dt, dirty);
+    if (timed || dirty) { needDraw = true; checkDue = checkDue || timed; }
+    if (bench.events.length) store.setFlag('burned', true);
     dirty = false;
     if (sim.events.length) { renderCard(); }
     if (needDraw) {
-      view.update({ circuit, sim, selected: selection, tapped: [], guides: { pending }, probes: meterOn ? probes : null });
+      view.update({ circuit, sim, selected: selection, tapped: [], guides: { pending }, probes: bench.probes() });
       E.banner.hidden = !sim.short;
       if (sim.short) E.banner.innerHTML = t('banner.short', { i: ltr(fmt(sim.comps.BAT.i, 'A')) });
-      if (probes.red && probes.black) {
-        const v = voltageBetween(sim, probes.red, probes.black);
-        E.meterRead.innerHTML = ltr(fmt(Math.abs(v) < 5e-4 ? 0 : v, 'V'));
-        if (E.scopeBox.open) {
-          scopeT += dt; scopeData.t.push(scopeT); scopeData.a.push(v);
-          while (scopeData.t.length > 1 && scopeT - scopeData.t[0] > 30) { scopeData.t.shift(); scopeData.a.shift(); }
-          scope.draw(scopeData, 0.5, null, Math.max(5, bat()?.props.v ?? 9));
-        }
-      } else E.meterRead.textContent = meterOn ? '' : '';
       needDraw = false;
       tutor.refresh();
     }
+    panel.update();
     if (checkDue && ch) runCheck();
   }
   const timer = setInterval(frame, 50);
@@ -296,7 +283,7 @@ export function mountSandbox(root, opts = {}) {
   frame();
   view.reset();
   return {
-    destroy() { clearInterval(timer); off(); tutor.destroy(); view.destroy(); el.remove(); },
-    debug: { get circuit() { return circuit; }, get sim() { return sim; }, get solved() { return solved; }, tap: onTap, setTool: selectTool, get tool() { return tool; }, load(c) { replaceCircuit(c); } },
+    destroy() { clearInterval(timer); off(); panel.destroy(); tutor.destroy(); view.destroy(); el.remove(); },
+    debug: { get circuit() { return circuit; }, get sim() { return sim; }, get solved() { return solved; }, tap: onTap, setTool: selectTool, get tool() { return tool; }, load(c) { replaceCircuit(c); }, bench, panel },
   };
 }
