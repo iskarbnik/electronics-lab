@@ -48,7 +48,7 @@ html[dir="rtl"] .pbar i { margin-inline-start: 0; }
 .pbar.big { height: 8px; border-radius: 4px; overflow: hidden; }
 .home h2 { font-size: 1.05rem; margin: 22px 0 10px; letter-spacing: .02em; }
 .home h2.dim { color: var(--muted); }
-.lessons, .soon { list-style: none; margin: 0; padding: 0; }
+.lessons { list-style: none; margin: 0; padding: 0; }
 .lessons li + li { margin-top: 10px; }
 .lrow { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; text-decoration: none; }
 .lrow:hover { border-color: var(--amber-d); background: #1e2834; }
@@ -59,8 +59,6 @@ html[dir="rtl"] .pbar i { margin-inline-start: 0; }
 .lbody b { font-size: 1.02rem; }
 .lbody span { color: var(--muted); font-size: .9rem; }
 .badge { flex: none; background: rgba(255, 178, 36, .15); color: var(--amber); border: 1px solid var(--amber-d); border-radius: 999px; padding: 2px 12px; font-size: .85rem; font-weight: 600; }
-.soon { display: grid; gap: 8px; }
-.soon li { padding: 10px 14px; border: 1px dashed var(--line); border-radius: 12px; color: #6f7d8f; opacity: .85; }
 .reset { margin-top: 28px; }
 .err { color: var(--red); }
 .modal { position: fixed; inset: 0; background: rgba(5, 8, 12, .7); display: grid; place-items: center; padding: 16px; z-index: 50; }
