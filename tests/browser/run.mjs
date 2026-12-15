@@ -85,7 +85,7 @@ async function playLesson(cfg, lesson) {
   const hscroll = () => page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1 || document.body.scrollWidth > innerWidth + 1);
 
   try {
-    await page.goto(BASE); await page.waitForSelector('.lrow');
+    await page.goto(BASE); await page.waitForSelector('.lrow', { state: 'attached' });
     await page.goto(`${BASE}#/lesson/${lesson.id}`); await page.reload(); await page.waitForSelector('.lesson'); await wait(400);
     const attrs = await page.evaluate(() => [document.documentElement.lang, document.documentElement.dir]);
     if (attrs[0] !== cfg.lang || attrs[1] !== (cfg.lang === 'he' ? 'rtl' : 'ltr')) throw new Error(`wrong lang/dir: ${attrs}`);
@@ -161,7 +161,7 @@ async function playLesson(cfg, lesson) {
     checks++;
     if (await hscroll()) throw new Error('horizontal scroll on completion');
     await page.reload(); await page.waitForSelector('.lesson');
-    await page.goto(BASE); await page.reload(); await page.waitForSelector('.lrow');
+    await page.goto(BASE); await page.reload(); await page.waitForSelector('.lrow', { state: 'attached' });
     const done = await page.$eval(`.lrow[href$="${lesson.id}"]`, a => a.classList.contains('done'));
     if (!done) throw new Error('progress not persisted after reload');
     if (await hscroll()) throw new Error('horizontal scroll on home');
@@ -179,12 +179,12 @@ async function offlineCheck() {
   const problems = [];
   page.on('pageerror', e => problems.push(e.message));
   try {
-    await page.goto(BASE); await page.waitForSelector('.lrow');
+    await page.goto(BASE); await page.waitForSelector('.lrow', { state: 'attached' });
     await page.evaluate(() => navigator.serviceWorker.ready);
-    await page.reload(); await page.waitForSelector('.lrow');
+    await page.reload(); await page.waitForSelector('.lrow', { state: 'attached' });
     if (!(await page.evaluate(() => !!navigator.serviceWorker.controller))) throw new Error('page not controlled by the service worker');
     await ctx.setOffline(true);
-    await page.reload(); await page.waitForSelector('.lrow', { timeout: 5000 });
+    await page.reload(); await page.waitForSelector('.lrow', { state: 'attached', timeout: 5000 });
     await page.goto(`${BASE}#/lesson/${LESSONS[0].id}`); await page.reload(); await page.waitForSelector('.lesson .boardsvg', { timeout: 5000 });
     if (problems.length) throw new Error(problems.join(' | '));
     console.log('  ok   offline app shell');
@@ -203,7 +203,11 @@ async function labCheck(cfg) {
   const wait = ms => page.waitForTimeout(ms);
   const lit = id => page.evaluate(id => __elab.lab.debug.board.sim.comps[id].lit, id);
   try {
-    await page.goto(BASE); await page.waitForSelector('.lrow');
+    await page.goto(BASE); await page.waitForSelector('.lrow', { state: 'attached' });
+    // home sections start folded; opening one shows its links
+    if (await page.$$eval('.home details.hsec', ds => ds.some(d => d.open))) throw new Error('home sections should start folded');
+    if (await page.isVisible('a[href="#/arduino"]')) throw new Error('a folded section shows its links');
+    await page.click('.hsec[data-sec="arduino"] > summary');
     await page.click('a[href="#/arduino"]'); await page.waitForSelector('.lab .code');
     const hscroll = () => page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
     if (await hscroll()) throw new Error('horizontal scroll');
@@ -292,8 +296,14 @@ async function pagesCheck(cfg) {
     return out;
   });
   try {
-    await page.goto(BASE); await page.waitForSelector('.lrow');
+    await page.goto(BASE); await page.waitForSelector('.lrow', { state: 'attached' });
     // calculators
+    await page.click('.hsec[data-sec="tools"] > summary');
+    await page.click('a[href="#/tools"]'); await page.waitForSelector('.toolcard');
+    // back on the home screen, the section opened before is still open, the others still folded
+    await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('.hsec');
+    const openNow = await page.$$eval('.hsec', ds => ds.filter(d => d.open).map(d => d.dataset.sec));
+    if (openNow.join() !== 'tools') throw new Error(`home: expected only the tools section open, got [${openNow}]`);
     await page.click('a[href="#/tools"]'); await page.waitForSelector('.toolcard');
     const before = await page.textContent('.toolcard:nth-of-type(2) .tout');
     await page.fill('.toolcard:nth-of-type(2) input >> nth=2', '5');           // LED current 5 mA
@@ -347,9 +357,10 @@ async function phase5Check(cfg) {
   const tapHole = async id => { const hp = holePos(id); const p = await toScreen([hp.x, hp.y]); if (cfg.touch) await page.touchscreen.tap(p.x, p.y); else await page.mouse.click(p.x, p.y); await wait(80); };
   const pick = name => page.click(`.tool >> text="${name}"`);
   try {
-    await page.goto(BASE); await page.waitForSelector('.lrow');
+    await page.goto(BASE); await page.waitForSelector('.lrow', { state: 'attached' });
     for (const href of ['#/sandbox', '#/sandbox/c01', '#/quiz', '#/badges']) if (!(await page.$(`a[href="${href}"]`))) throw new Error('home is missing ' + href);
     // challenge c01 solved by taps
+    await page.click('.hsec[data-sec="build"] > summary');
     await page.click('a[href="#/sandbox/c01"]'); await page.waitForSelector('.sandbox .tool');
     await pick(tr('part.wire')); await tapHole('p+3'); await tapHole('a3');
     await pick(tr('part.resistor')); await tapHole('c3'); await tapHole('c6');
@@ -462,7 +473,8 @@ async function benchCheck(cfg) {
     if (await hscroll()) throw new Error('horizontal scroll: ' + where);
   };
   try {
-    await page.goto(BASE); await page.waitForSelector('.lrow');
+    await page.goto(BASE); await page.waitForSelector('.hsec');
+    await page.click('.hsec[data-sec="tools"] > summary');
     await page.click('a[href="#/bench"]'); await page.waitForSelector('a[href="#/bench/meter"]');
     await checkPage('instrument list'); await snap('index');
     // multimeter: 6 V on the divider, then the ammeter closes the LED's gap

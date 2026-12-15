@@ -27,6 +27,14 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 
 const badgeCtx = () => makeCtx({ lessons: LESSONS, ardLessons: ARDUINO_LESSONS, espLessons: ESP32_LESSONS, challengeIds: CHALLENGES.map(c => c.id), isDone: store.isDone, ardDone: id => ardProgress.isDone(id), getFlag: store.getFlag });
 
+// Home sections are folded when the app starts. A section the learner opens stays open while the
+// app runs (kept in memory only), so coming back from a lesson does not fold it again.
+const openSections = new Set();
+const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const section = (id, title, count, body) => `<details class="hsec" data-sec="${id}"${openSections.has(id) ? ' open' : ''}>
+    <summary>${CHEV}<h2>${esc(title)}</h2>${count ? `<span class="hcount">${count}</span>` : ''}</summary>
+    ${body}</details>`;
+
 function langSwitch() {
   const cur = getLang();
   return `<div class="langsw" role="group" aria-label="${esc(t('lang.switch'))}">
@@ -71,22 +79,19 @@ function renderHome() {
     <p class="tagline">${esc(t('home.tagline'))}</p>
     <div class="progress"><div class="ptext">${t('home.progress', { n: ltr(n), m: ltr(total) })}</div>
       <div class="pbar big" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${n}"><i style="width:${total ? n / total * 100 : 0}%"></i></div></div>
-    <h2>${esc(t('home.unit1'))}</h2>
-    ${loadError ? `<p class="err">${esc(t('lesson.loadError'))}</p>` : `<ol class="lessons">${rows}</ol>`}
-    <h2>${esc(t('home.unit4'))}</h2>
-    <ol class="lessons">${ardRows}</ol>
-    <h2>${esc(t('home.build'))}</h2>
-    <ol class="lessons">${buildRows}</ol>
-    <h2>${esc(t('home.tools'))}</h2>
-    <ol class="lessons">
+    ${section('unit1', t('home.unit1'), ltr(`${n}/${total}`), loadError ? `<p class="err">${esc(t('lesson.loadError'))}</p>` : `<ol class="lessons">${rows}</ol>`)}
+    ${section('arduino', t('home.unit4'), ltr(`${ALL_ARD.filter(l => ardProgress.isDone(l.id)).length}/${ALL_ARD.length}`), `<ol class="lessons">${ardRows}</ol>`)}
+    ${section('build', t('home.build'), ltr(`${CHALLENGES.filter(c => store.getFlag('ch:' + c.id)).length}/${CHALLENGES.length}`), `<ol class="lessons">${buildRows}</ol>`)}
+    ${section('tools', t('home.tools'), '', `<ol class="lessons">
       <li><a class="lrow" href="#/bench"><span class="num">V</span><span class="lbody"><b>${esc(t('bn.title'))}</b><span>${esc(t('bn.sum'))}</span></span></a></li>
       <li><a class="lrow" href="#/tools"><span class="num">Ω</span><span class="lbody"><b>${esc(t('tools.title'))}</b><span>${esc(t('tools.sum'))}</span></span></a></li>
       <li><a class="lrow" href="#/parts"><span class="num">?</span><span class="lbody"><b>${esc(t('parts.title'))}</b><span>${esc(t('parts.sum'))}</span></span></a></li>
-    </ol>
+    </ol>`)}
     <button class="btn ghost reset" type="button">${esc(t('home.reset'))}</button>
   </div>`;
   app.querySelectorAll('[data-lang]').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
   app.querySelector('.reset').addEventListener('click', confirmReset);
+  app.querySelectorAll('.hsec').forEach(d => d.addEventListener('toggle', () => { if (d.open) openSections.add(d.dataset.sec); else openSections.delete(d.dataset.sec); }));
 }
 
 function confirmReset() {
