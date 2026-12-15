@@ -1,6 +1,8 @@
 // Service worker: precache the app shell, then network first with cache fallback.
+// The network request uses cache: 'no-cache', so the browser always asks the server whether a file
+// changed (a conditional request) instead of reusing its HTTP cache copy for up to 10 minutes.
 // Bump VERSION whenever any app file changes so old caches are dropped.
-const VERSION = 'elab-v11';
+const VERSION = 'elab-v12';
 const FILES = [
   './',
   'index.html',
@@ -76,7 +78,7 @@ self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   event.respondWith(
-    fetch(req).then(res => {
+    fetch(req, { cache: 'no-cache' }).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); }
       return res;
     }).catch(() => caches.match(req).then(hit => hit || (req.mode === 'navigate' ? caches.match('./') : Response.error()))));

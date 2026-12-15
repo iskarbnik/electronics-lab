@@ -22,3 +22,7 @@ test('manifest icons exist and urls are relative', () => {
   assert.equal(m.scope, './');
   for (const i of m.icons) assert.ok(existsSync(new URL(i.src, root)), i.src);
 });
+
+test('service worker asks the server for fresh files instead of trusting the HTTP cache', () => {
+  assert.match(sw, /fetch\(req, \{ cache: 'no-cache' \}\)/);
+});
