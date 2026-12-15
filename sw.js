@@ -2,7 +2,7 @@
 // The network request uses cache: 'no-cache', so the browser always asks the server whether a file
 // changed (a conditional request) instead of reusing its HTTP cache copy for up to 10 minutes.
 // Bump VERSION whenever any app file changes so old caches are dropped.
-const VERSION = 'elab-v12';
+const VERSION = 'elab-v13';
 const FILES = [
   './',
   'index.html',
@@ -27,6 +27,10 @@ const FILES = [
   'js/challenges.js',
   'js/tutor.js',
   'js/ui/tools.js',
+  'js/ui/bench.js',
+  'js/ui/benchPanel.js',
+  'js/instruments.js',
+  'js/sim/bench.js',
   'js/ui/parts.js',
   'js/calc.js',
   'js/parts.js',

@@ -14,8 +14,10 @@ export function createScope(host) {
   svg.append(g);
   host.append(svg);
   // data: { t: [], a: [], b: [] } (seconds, volts), now: newest time. Draws the last 10 divisions.
-  function draw(data, tdiv, frozenAt, vmax = 5) {
+  // The screen shows vmin (bottom) to vmax (top).
+  function draw(data, tdiv, frozenAt, vmax = 5, vmin = 0) {
     clear(g);
+    if (vmin < 0) { const yz = (H - (0 - vmin) / (vmax - vmin) * H).toFixed(1); g.append(el('line', { x1: 0, x2: W, y1: yz, y2: yz, class: 'scopezero' })); }
     const n = data.t.length;
     if (!n) return;
     const end = frozenAt ?? data.t[n - 1], span = tdiv * DX, start = end - span;
@@ -26,7 +28,7 @@ export function createScope(host) {
       while (lo < n && data.t[lo] < start) lo++;
       lo = Math.max(0, lo - 1);
       const step = Math.max(1, Math.floor((n - lo) / 800));
-      const y = v => (H - Math.max(0, Math.min(vmax * 1.1, v)) / vmax * H).toFixed(1), x = tt => ((tt - start) / span * W).toFixed(1);
+      const rng = vmax - vmin, y = v => (H - (Math.max(vmin - rng * 0.05, Math.min(vmax + rng * 0.05, v)) - vmin) / rng * H).toFixed(1), x = tt => ((tt - start) / span * W).toFixed(1);
       let prev = null;
       for (let k = lo; k < n; k += step) {
         if (data.t[k] > end) break;

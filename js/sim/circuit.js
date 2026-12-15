@@ -28,6 +28,15 @@ export const CAP_DT = 1e-3;          // time step used when a plain DC solve mee
 const WIRE_R = 0.01;
 const BATTERY_R = 0.5;
 const GMIN = 1e-9;
+export const SIG_R = 50;             // signal generator output resistance (bench generators have 50 Ω)
+
+// The signal generator's voltage at time t (seconds). props: wave, f (Hz), vpp, offset.
+export function sigValue(p, t) {
+  const ph = ((t * (p.f || 1)) % 1 + 1) % 1, a = (p.vpp ?? 5) / 2, o = p.offset ?? 0;
+  if (p.wave === 'sine') return o + a * Math.sin(2 * Math.PI * ph);
+  if (p.wave === 'triangle') return o + a * (ph < 0.5 ? 4 * ph - 1 : 3 - 4 * ph);
+  return o + (ph < 0.5 ? a : -a);
+}
 
 const DEFAULTS = {
   battery: () => ({ v: 9 }),
@@ -41,6 +50,7 @@ const DEFAULTS = {
   transistor: () => ({ beta: 100, vf: 0.7 }),  // NPN, pins [collector, base, emitter]
   gate: p => ({ fn: p?.fn || 'and', out: false }),   // out is remembered between solves, so latches hold their state         // logic gate, pins [A, B, Y] (NOT: [A, Y]); supply is the battery voltage
   capacitor: () => ({ c: 0.001, vc: 0 }),
+  siggen: () => ({ wave: 'square', f: 1, vpp: 5, offset: 2.5, t: 0 }),   // signal generator, pins [out, ground]
   uno: () => ({ names: [], io: {}, board: 'uno', supply: '5V', vcc: 5, maxA: UNO_PIN_MAX_A }),       // pins[k] is the hole of Arduino pin names[k]; io[name] = { mode, level }   // farads and the volts stored right now (pin0 minus pin1)
 };
 
@@ -73,6 +83,7 @@ function solveOnce(circuit, dt) {
     const n = c.pins.map(node);
     const add = (a, b, g, is = 0, extra = {}) => els.push({ c, a, b, g, is, ...extra });
     if (c.type === 'battery') add(n[0], n[1], 1 / BATTERY_R, c.props.v / BATTERY_R);
+    else if (c.type === 'siggen') { const v = sigValue(c.props, c.props.t || 0); add(n[0], n[1], 1 / SIG_R, v / SIG_R); }
     else if (c.type === 'wire') add(n[0], n[1], 1 / WIRE_R);
     else if (c.type === 'resistor') add(n[0], n[1], 1 / Math.max(c.props.r, 0.01));
     else if (c.type === 'button') { if (c.props.pressed) add(n[0], n[1], 1 / WIRE_R); }
@@ -162,7 +173,7 @@ function solveOnce(circuit, dt) {
       continue;
     }
     if (e.c.type === 'gate') { r.v = dv; r.i = -i; r.p = Math.abs(dv * i); r.high = e.out; r.inputs = e.levels || e.ins.map(() => false); continue; }
-    if (e.c.type === 'battery') { r.v = dv; r.i = -i; r.p = dv * -i; }
+    if (e.c.type === 'battery' || e.c.type === 'siggen') { r.v = dv; r.i = -i; r.p = dv * -i; }
     else if (e.c.type === 'pot') {
       if (e.part === 0) { r.v = dv; r.i = i; }
       r.p += Math.abs(dv * i);
@@ -208,7 +219,10 @@ export function simulate(circuit, { dt = CAP_DT, advance = false } = {}) {
     if (!burnt.length) break;
     for (const c of burnt) { c.burned = true; events.push({ type: 'burn', id: c.id, i: res.comps[c.id].i }); }
   }
-  if (advance) for (const c of circuit.comps) if (c.type === 'capacitor') c.props.vc = res.comps[c.id].v;
+  if (advance) for (const c of circuit.comps) {
+    if (c.type === 'capacitor') c.props.vc = res.comps[c.id].v;
+    else if (c.type === 'siggen') c.props.t = (c.props.t || 0) + dt;
+  }
   res.events = events;
   return res;
 }

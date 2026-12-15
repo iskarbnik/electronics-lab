@@ -354,6 +354,14 @@ export function createBoardView(host, cb = {}) {
       grp.append(el('rect', { x: m.x - 17, y: m.y - 9, width: 34, height: 18, rx: 4, class: 'chipbody' }));
       grp.append(el('text', { x: m.x, y: m.y + 4, text: 'NOT', class: 'chiptext small', 'text-anchor': 'middle' }));
       grp.append(plug(a), plug(b));
+    } else if (c.type === 'siggen') {
+      const [a, b] = ps, m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, w = c.props.wave;
+      grp.append(el('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: 'leg' }));
+      grp.append(el('rect', { x: m.x - 22, y: m.y - 13, width: 44, height: 26, rx: 5, class: 'genbody' }));
+      const wave = w === 'sine' ? 'M-12 0C-8 -12 -4 -12 0 0S8 12 12 0' : w === 'triangle' ? 'M-12 4L-6 -6L0 4L6 -6L12 4' : 'M-12 5V-5H-4V5H4V-5H12';
+      grp.append(el('path', { d: wave, transform: `translate(${m.x} ${m.y - 1})`, class: 'genwave' }));
+      grp.append(el('text', { x: a.x, y: a.y - 9, text: '~', class: 'pinlbl', 'text-anchor': 'middle' }), el('text', { x: b.x, y: b.y - 9, text: '⏚', class: 'pinlbl', 'text-anchor': 'middle' }));
+      grp.append(plug(a), plug(b));
     } else if (c.type === 'pot') {
       const body = potBody(c), [pa, pw, pb] = ps;
       for (const p of ps) grp.append(el('line', { x1: p.x, y1: p.y, x2: p.x, y2: body.y + body.h, class: 'leg' }));
@@ -408,7 +416,7 @@ export function createBoardView(host, cb = {}) {
       gTop.append(el('g', { class: 'probe ' + k }, [
         el('path', { d: `M${p.x} ${p.y} l6 -14`, class: 'probestem' }),
         el('circle', { cx: p.x, cy: p.y, r: 6.5, class: 'probedot' }),
-        el('text', { x: p.x + 9, y: p.y - 14, text: k === 'red' ? 'V+' : 'COM', class: 'probetext' })]));
+        el('text', { x: p.x + 9, y: p.y - 14, text: m.probeText?.[k] ?? (k === 'red' ? 'V+' : k === 'black' ? 'COM' : k === 'a' ? 'CH1' : 'CH2'), class: 'probetext' })]));
     }
   }
 

@@ -436,12 +436,82 @@ async function phase5Check(cfg) {
   finally { await ctx.close(); }
 }
 
+// Instruments: the ready pages, the shared panel, and "Open in sandbox".
+async function benchCheck(cfg) {
+  const label = `${cfg.name}/instruments`;
+  const ctx = await browser.newContext(cfg.ctx);
+  const page = await ctx.newPage();
+  const problems = [];
+  page.on('console', m => { if (['error', 'warning'].includes(m.type())) problems.push(`console ${m.type()}: ${m.text()}`); });
+  page.on('pageerror', e => problems.push(`pageerror: ${e.message}`));
+  const wait = ms => page.waitForTimeout(ms);
+  const tr = k => STRINGS[k][cfg.lang === 'he' ? 1 : 0];
+  const hscroll = () => page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
+  const unwrapped = () => page.evaluate(() => {
+    const re = /(?<![\w.\/])-?\d+(?:[.,]\d+)?(?:\/\d+)?\s?(?:µA|mA|A|µV|mV|V|kΩ|MΩ|Ω|mW|W|µF|mF|F|s|Hz)(?![A-Za-z0-9µΩ])/, out = [];
+    const w = document.createTreeWalker(document.querySelector('.lab'), NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) { const e = n.parentElement; if (!e || e.closest('bdi,code,svg,[dir=ltr],[hidden]')) continue; const m = re.exec(n.nodeValue); if (m) out.push(m[0]); }
+    return out;
+  });
+  const toScreen = ([x, y]) => page.evaluate(([x, y]) => { const q = new DOMPoint(x, y).matrixTransform(document.querySelector('.boardsvg').getScreenCTM()); return { x: q.x, y: q.y }; }, [x, y]);
+  const tapHole = async id => { const hp = holePos(id); const p = await toScreen([hp.x, hp.y]); if (cfg.touch) await page.touchscreen.tap(p.x, p.y); else await page.mouse.click(p.x, p.y); await wait(80); };
+  // set SHOTS=<folder> to save a screenshot of each instrument page there
+  const snap = async name => { if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `${cfg.name}-${name}.png`), fullPage: true }); };
+  const checkPage = async where => {
+    if (cfg.lang === 'he') { const bad = await unwrapped(); if (bad.length) throw new Error(where + ': units outside a bidi run: ' + bad.join(', ')); }
+    if (await hscroll()) throw new Error('horizontal scroll: ' + where);
+  };
+  try {
+    await page.goto(BASE); await page.waitForSelector('.lrow');
+    await page.click('a[href="#/bench"]'); await page.waitForSelector('a[href="#/bench/meter"]');
+    await checkPage('instrument list'); await snap('index');
+    // multimeter: 6 V on the divider, then the ammeter closes the LED's gap
+    await page.click('a[href="#/bench/meter"]'); await page.waitForSelector('.benchpage .mread'); await wait(300);
+    let read = await page.$eval('.mread', e => e.textContent);
+    if (read !== '6 V') throw new Error('voltmeter on the divider shows ' + read);
+    await checkPage('multimeter'); await snap('meter');
+    await page.click(`.modes .chip >> text="${tr('bn.mode.A')}"`);
+    await page.click(`.pbtns .chip >> text="${tr('bn.probe.red')}"`);
+    await tapHole('e19'); await tapHole('e21'); await wait(300);
+    read = await page.$eval('.mread', e => e.textContent);
+    if (!/^1[45](\.\d+)? mA$/.test(read)) throw new Error('ammeter in the gap shows ' + read);
+    if (!(await page.evaluate(() => __elab.page.debug.bench.sim.comps.D1.lit))) throw new Error('LED did not light through the ammeter');
+    await page.click(`.modes .chip >> text="${tr('bn.mode.R')}"`); await wait(150);
+    read = await page.$eval('.mread', e => e.textContent);
+    if (read !== 'OL') throw new Error('ohmmeter across the gap shows ' + read);
+    await snap('meter-amps');
+    // scope: two traces after a moment
+    await page.goto(`${BASE}#/bench/scope`); await page.waitForSelector('.benchpage .scopesvg'); await wait(2600);
+    const traces = await page.$$eval('.scopep .scopesvg polyline', l => l.length);
+    if (traces !== 2) throw new Error('scope shows ' + traces + ' traces');
+    await checkPage('oscilloscope'); await snap('scope');
+    // generator: switch to sine
+    await page.goto(`${BASE}#/bench/gen`); await page.waitForSelector('.benchpage .genp');
+    await page.click(`.waves .chip >> text="${tr('bn.wave.sine')}"`); await wait(200);
+    if ((await page.evaluate(() => __elab.page.debug.circuit.comps.find(c => c.type === 'siggen').props.wave)) !== 'sine') throw new Error('wave did not change');
+    await checkPage('generator'); await snap('gen');
+    // open in sandbox: the same circuit and probes, the generator is a sandbox part
+    await page.click('.openb'); await page.waitForSelector('.sandbox .tool'); await wait(300);
+    const sb = await page.evaluate(() => ({ gen: __elab.page.debug.circuit.comps.some(c => c.type === 'siggen'), a: __elab.page.debug.bench.state.scope.a }));
+    if (!sb.gen || sb.a !== 'e3') throw new Error('sandbox did not get the generator circuit and probes');
+    if (!(await page.$(`.tool >> text="${tr('part.siggen')}"`))) throw new Error('sandbox has no signal generator part');
+    await checkPage('sandbox with instruments'); await snap('sandbox');
+    // a second open asks before it replaces a sandbox circuit
+    await page.goto(`${BASE}#/bench/meter`); await page.waitForSelector('.openb'); await page.click('.openb');
+    await page.waitForSelector('.modal .yes'); await page.click('.modal .yes'); await page.waitForSelector('.sandbox .tool');
+    if (problems.length) throw new Error(problems.join(' | '));
+    console.log(`  ok   ${label}`);
+  } catch (e) { fail(label, e.message.split('\n')[0]); await shot(page, label); }
+  finally { await ctx.close(); }
+}
+
 for (const cfg of CONFIGS) {
   console.log(cfg.name);
   for (const lesson of LESSONS) await playLesson(cfg, lesson);
   await labCheck(cfg);
   await pagesCheck(cfg);
   await phase5Check(cfg);
+  await benchCheck(cfg);
 }
 console.log('offline');
 await offlineCheck();

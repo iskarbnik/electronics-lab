@@ -8,6 +8,8 @@ const ALL_ARD = [...ARDUINO_LESSONS, ...ESP32_LESSONS];
 import { mountTools } from './ui/tools.js';
 import { mountParts } from './ui/parts.js';
 import { mountSandbox } from './ui/sandbox.js';
+import { mountBenchIndex, mountBenchPage } from './ui/bench.js';
+import { INSTRUMENTS } from './instruments.js';
 import { mountQuiz } from './ui/quiz.js';
 import { mountBadges } from './ui/badges.js';
 import { CHALLENGES } from './challenges.js';
@@ -18,7 +20,7 @@ let LESSONS = [];
 let player = null;
 let lab = null;
 let page = null;
-let pageName = '';
+let pageName = '', pageInst = null;
 let loadError = false;
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -77,6 +79,7 @@ function renderHome() {
     <ol class="lessons">${buildRows}</ol>
     <h2>${esc(t('home.tools'))}</h2>
     <ol class="lessons">
+      <li><a class="lrow" href="#/bench"><span class="num">V</span><span class="lbody"><b>${esc(t('bn.title'))}</b><span>${esc(t('bn.sum'))}</span></span></a></li>
       <li><a class="lrow" href="#/tools"><span class="num">Ω</span><span class="lbody"><b>${esc(t('tools.title'))}</b><span>${esc(t('tools.sum'))}</span></span></a></li>
       <li><a class="lrow" href="#/parts"><span class="num">?</span><span class="lbody"><b>${esc(t('parts.title'))}</b><span>${esc(t('parts.sum'))}</span></span></a></li>
     </ol>
@@ -104,20 +107,22 @@ function route() {
   if (player) { player.destroy(); player = null; }
   if (lab) { lab.destroy(); lab = null; }
   if (page) { page.destroy(); page = null; }
-  const pm = /^#\/(tools|parts|quiz|badges|sandbox)(?:\/([\w-]+))?$/.exec(location.hash);
+  const pm = /^#\/(tools|parts|quiz|badges|sandbox|bench)(?:\/([\w-]+))?$/.exec(location.hash);
   if (pm) {
     const [, name, arg] = pm, challenge = name === 'sandbox' && arg ? CHALLENGES.find(c => c.id === arg) : null;
-    if (arg && !challenge) { location.hash = '#/'; return; }
+    const inst = name === 'bench' && arg ? INSTRUMENTS.find(x => x.id === arg) : null;
+    if (arg && !challenge && !inst) { location.hash = '#/'; return; }
     document.body.classList.remove('in-lesson');
     app.innerHTML = ''; window.scrollTo(0, 0);
-    const titleKey = { tools: 'tools.title', parts: 'parts.title', quiz: 'quiz.title', badges: 'badges.title', sandbox: 'sb.title' }[name];
-    document.title = `${challenge ? L(challenge.title) : t(titleKey)} | ${t('app.name')}`;
+    const titleKey = { tools: 'tools.title', parts: 'parts.title', quiz: 'quiz.title', badges: 'badges.title', sandbox: 'sb.title', bench: 'bn.title' }[name];
+    document.title = `${challenge ? L(challenge.title) : inst ? L(inst.title) : t(titleKey)} | ${t('app.name')}`;
     const common = { onHome: () => { location.hash = '#/'; } };
     page = { tools: () => mountTools(app, common), parts: () => mountParts(app, common),
       quiz: () => mountQuiz(app, { ...common, lessonLists: [LESSONS, ARDUINO_LESSONS, ESP32_LESSONS] }),
       badges: () => mountBadges(app, { ...common, makeCtx: badgeCtx }),
+      bench: () => (inst ? mountBenchPage(app, inst, { onBack: () => { location.hash = '#/bench'; }, onSandbox: () => { location.hash = '#/sandbox'; } }) : mountBenchIndex(app, common)),
       sandbox: () => mountSandbox(app, { ...common, challenge, challenges: CHALLENGES, onOpen: id => { location.hash = '#/sandbox/' + id; } }) }[name]();
-    pageName = name;
+    pageName = name; pageInst = inst;
     return;
   }
   const am = /^#\/arduino(?:\/([\w-]+))?$/.exec(location.hash);
@@ -146,7 +151,7 @@ function route() {
 
 onLang(() => {
   if (lab) document.title = `${t('ard.title')} | ${t('app.name')}`;
-  else if (page) document.title = `${t({ tools: 'tools.title', parts: 'parts.title', quiz: 'quiz.title', badges: 'badges.title', sandbox: 'sb.title' }[pageName])} | ${t('app.name')}`;
+  else if (page) document.title = `${pageInst ? L(pageInst.title) : t({ tools: 'tools.title', parts: 'parts.title', quiz: 'quiz.title', badges: 'badges.title', sandbox: 'sb.title', bench: 'bn.title' }[pageName])} | ${t('app.name')}`;
   else if (!player) renderHome();
   else { const l = LESSONS.find(x => location.hash.endsWith(x.id)); if (l) document.title = `${L(l.title)} | ${t('app.name')}`; }
 });
