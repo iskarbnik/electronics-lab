@@ -362,6 +362,43 @@ async function phase5Check(cfg) {
     await page.fill('.tq', cfg.lang === 'he' ? 'חוק אוהם' : 'ohm law'); await page.press('.tq', 'Enter');
     await page.waitForSelector('.tans p');
     if (cfg.lang === 'he') { const bad = await unwrapped(); if (bad.length) throw new Error('tutor: units outside a bidi run: ' + bad.join(', ')); }
+    // tutor with a Claude API key: a fake API answers, so no real key or network is used
+    const calls = [];
+    let apiStatus = 200;
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
+    await page.route('https://api.anthropic.com/**', route => {
+      const r = route.request();
+      if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      calls.push({ headers: r.headers(), body: r.postDataJSON() });
+      if (apiStatus !== 200) return route.fulfill({ status: apiStatus, headers: cors, contentType: 'application/json', body: '{"type":"error"}' });
+      const text = cfg.lang === 'he' ? 'הנגד מגביל את הזרם לבערך 15 mA.\n\nבלי נגד הנורית נשרפת. <b>לא</b> HTML.' : 'The resistor limits the current to about 15 mA.\n\nWithout it the LED burns out. <b>not</b> HTML.';
+      return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'text', text }] }) });
+    });
+    await page.click('.tai summary'); await page.fill('.taikey', 'sk-ant-test-key'); await page.press('.taikey', 'Enter');
+    await page.waitForSelector('.tairm', { state: 'attached' });
+    await page.fill('.tq', cfg.lang === 'he' ? 'למה צריך נגד?' : 'why a resistor?'); await page.press('.tq', 'Enter');
+    await page.waitForSelector('.tans .tfrom');
+    const shown = await page.$eval('.tans', e => ({ ps: e.querySelectorAll('p').length, bold: !!e.querySelector('b'), text: e.textContent }));
+    if (shown.bold || !shown.text.includes('<b>')) throw new Error('tutor: model text was not escaped');
+    if (shown.ps < 3) throw new Error('tutor: answer paragraphs missing');
+    const h = calls[0]?.headers || {};
+    if (h.authorization !== 'Bearer sk-ant-test-key' || h['anthropic-version'] !== '2026-10-21' || h['anthropic-dangerous-direct-browser-access'] !== 'true') throw new Error('tutor: wrong API headers');
+    if (calls[0].body.model !== 'claude-opus-5-5' || !/c3|c6|resistor/.test(calls[0].body.system)) throw new Error('tutor: request body missing the model or the circuit');
+    if (cfg.lang === 'he') { const bad = await unwrapped(); if (bad.length) throw new Error('tutor AI: units outside a bidi run: ' + bad.join(', ')); }
+    // a second question sends the first answer back, thinking block included
+    await page.fill('.tq', cfg.lang === 'he' ? 'חוק אוהם' : 'ohm law'); await page.press('.tq', 'Enter');
+    await page.waitForFunction(n => document.querySelector('.tans .tfrom') && !document.querySelector('.tbusy'), null, { timeout: 4000 });
+    if (calls.length !== 2 || calls[1].body.messages.length !== 3 || calls[1].body.messages[1].content[0].type !== 'thinking') throw new Error('tutor: conversation history not sent back');
+    // a rejected key shows an error and the offline answer
+    apiStatus = 401;
+    await page.fill('.tq', cfg.lang === 'he' ? 'חוק אוהם' : 'ohm law'); await page.press('.tq', 'Enter');
+    await page.waitForSelector('.tans .terr');
+    if (!(await page.$('.tans .terr + .muted'))) throw new Error('tutor: no offline answer after an API error');
+    // the browser logs the fake 401 as a failed resource; that one is expected
+    for (let k = problems.length - 1; k >= 0; k--) if (/status of 401/.test(problems[k])) problems.splice(k, 1);
+    await page.click('.tai summary'); await page.click('.tairm'); await page.waitForSelector('.taikey', { state: 'attached' });
+    if (await page.evaluate(() => localStorage.getItem('elab.apikey'))) throw new Error('tutor: key not removed');
+    await page.unroute('https://api.anthropic.com/**');
     await page.click('.tclose');
     if (await hscroll()) throw new Error('horizontal scroll in the sandbox');
     // free sandbox: an example runs, the AND gate table is right through the UI model
