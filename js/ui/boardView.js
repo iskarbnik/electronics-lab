@@ -1,12 +1,13 @@
 // Breadboard view: static board drawn once, dynamic layer redrawn on every update, geometry-based input.
 import { COLS, ROW_Y, BOARD, BATTERY, TERMINALS, VIEW, holePos, holesOfStrip, nearestHole, ALL_HOLES, stripOf } from '../sim/board.js';
-import { bands, BAND_GOLD, fmt } from '../sim/format.js';
+import { bands, BAND_GOLD, fmt, fmtF } from '../sim/format.js';
 import { el, clear, LED_COLORS, WIRE_COLORS, FlowLayer, distToSegment } from './svg.js';
 
 const reduceMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- geometry helpers (also used by the player) ----------
 const pinPos = c => c.pins.map(holePos);
+const three = c => c.pins.length === 3 && c.type !== 'wire';
 export function potBody(c) {
   const [a, w, b] = pinPos(c);
   return { x: a.x - 14, y: w.y - 48, w: b.x - a.x + 28, h: 34 };
@@ -23,7 +24,7 @@ export function stripBox(strip) {
 // Bounding box of what a comp looks like, for guides and focusing.
 export function compBox(c) {
   if (c.type === 'battery') return { ...BATTERY };
-  if (c.type === 'pot') { const b = potBody(c); const [a, , p2] = pinPos(c); return { x: b.x, y: b.y, w: b.w, h: a.y - b.y + 12 }; }
+  if (three(c)) { const b = potBody(c); const [a, , p2] = pinPos(c); return { x: b.x, y: b.y, w: b.w, h: a.y - b.y + 12 }; }
   const ps = pinPos(c);
   const x0 = Math.min(...ps.map(p => p.x)), x1 = Math.max(...ps.map(p => p.x));
   const y0 = Math.min(...ps.map(p => p.y)), y1 = Math.max(...ps.map(p => p.y));
@@ -35,10 +36,10 @@ export function hitComp(circuit, x, y, max = 10) {
   let best = null, bd = Infinity;
   for (const pass of [false, true]) {
     for (const c of circuit.comps) {
-      if ((c.type === 'wire') !== pass) continue;
+      if ((c.type === 'wire') !== pass || c.type === 'uno') continue;
       let d = Infinity;
       if (c.type === 'battery') d = x >= BATTERY.x && x <= BATTERY.x + BATTERY.w && y >= BATTERY.y && y <= BATTERY.y + BATTERY.h ? 0 : Infinity;
-      else if (c.type === 'pot') { const b = potBody(c); d = x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h ? 0 : Infinity; }
+      else if (three(c)) { const b = potBody(c); d = x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h ? 0 : Infinity; }
       else if (c.type === 'button') { const [a, b] = pinPos(c); d = Math.min(Math.hypot(x - (a.x + b.x) / 2, y - (a.y + b.y) / 2) - 8, distToSegment(x, y, a, b)); }
       else { const [a, b] = pinPos(c); d = distToSegment(x, y, a, b); }
       if (d <= max && d < bd) { bd = d; best = c.id; }
@@ -56,7 +57,8 @@ const hitButtonBody = (circuit, x, y) => {
 };
 
 // ---------- static layer ----------
-function buildStatic(g) {
+function buildStatic(g, withBattery = true) {
+  const labMode = !withBattery;
   const hole = (x, y) => el('rect', { x: x - 4, y: y - 4, width: 8, height: 8, rx: 1.5, class: 'hole' });
   g.append(el('rect', { x: BOARD.x, y: BOARD.y, width: BOARD.w, height: BOARD.h, rx: 12, class: 'board' }));
   g.append(el('rect', { x: 12, y: 176, width: BOARD.w - 24, height: 8, rx: 3, class: 'groove' }));
@@ -70,8 +72,9 @@ function buildStatic(g) {
   for (const r of 'abcdefghij') { lab(18, ROW_Y[r] + 3.5, r); lab(BOARD.w - 18, ROW_Y[r] + 3.5, r); }
   for (let c = 1; c <= COLS; c++) if (c === 1 || c % 5 === 0) {
     const x = holePos('a' + c).x;
-    lab(x, 68, c); lab(x, 300, c);
+    lab(x, 68, c); if (!labMode) lab(x, 300, c);
   }
+  if (!withBattery) return;
   // battery
   const B = BATTERY;
   g.append(el('path', { d: `M-125 ${B.y} V10 H-40`, class: 'lead red' }));
@@ -107,7 +110,7 @@ export function createBoardView(host, cb = {}) {
   svg.append(defs);
   const gStatic = el('g'), gBelow = el('g'), gComps = el('g'), gFlowG = el('g'), gTop = el('g');
   svg.append(gStatic, gBelow, gComps, gFlowG, gTop);
-  buildStatic(gStatic);
+  buildStatic(gStatic, !cb.noBattery);
   host.append(svg);
   const flow = new FlowLayer(gFlowG);
   let model = null;
@@ -241,7 +244,7 @@ export function createBoardView(host, cb = {}) {
   };
   const halo = (c, cls) => {
     if (c.type === 'battery') return el('rect', { x: BATTERY.x - 5, y: BATTERY.y - 5, width: BATTERY.w + 10, height: BATTERY.h + 10, rx: 12, class: cls });
-    if (c.type === 'pot') { const b = potBody(c); const [a] = pinPos(c); return el('rect', { x: b.x - 5, y: b.y - 5, width: b.w + 10, height: a.y - b.y + 16, rx: 10, class: cls }); }
+    if (three(c)) { const b = potBody(c); const [a] = pinPos(c); return el('rect', { x: b.x - 5, y: b.y - 5, width: b.w + 10, height: a.y - b.y + 16, rx: 10, class: cls }); }
     const [a, b] = pinPos(c);
     return el('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: cls + ' line' });
   };
@@ -284,6 +287,38 @@ export function createBoardView(host, cb = {}) {
         const age = (performance.now() - burnedAt.get(c.id)) / 1000;
         if (age < 3) for (let k = 0; k < 3; k++) grp.append(el('circle', { cx: m.x + (k - 1) * 5, cy: m.y - 12, r: 5, class: 'smoke', style: `animation-delay:${(k * 0.45 - age).toFixed(2)}s` }));
       }
+    } else if (c.type === 'uno') {
+      c.pins.forEach((_, k) => {
+        const p = ps[k], name = c.props.names[k], pv = st.sim?.pins?.[name];
+        const sup = c.props.supply ?? '5V';
+        const hi = pv && pv.v > (c.props.vcc ?? 5) / 2 && name !== sup;
+        const col = name === sup ? '#e0473b' : name === 'GND' ? '#c9ced6' : '#4aa3ff';
+        grp.append(el('line', { x1: p.x, y1: p.y, x2: p.x, y2: p.y + 11, stroke: col, 'stroke-width': 2.4, 'stroke-linecap': 'round' }));
+        grp.append(el('rect', { x: p.x - 9.5, y: p.y + 11, width: 19, height: 13, rx: 3, class: 'unotag' + (hi ? ' hi' : '') + (name === sup ? ' v5' : name === 'GND' ? ' gnd' : '') }));
+        grp.append(el('text', { x: p.x, y: p.y + 20.5, text: name, class: 'unotext', 'text-anchor': 'middle' }));
+        grp.append(plug(p));
+      });
+    } else if (c.type === 'diode') {
+      const [a, b] = ps, d = Math.hypot(b.x - a.x, b.y - a.y), ang = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+      const L = Math.min(30, d - 8), r = el('g', { transform: `translate(${(a.x + b.x) / 2} ${(a.y + b.y) / 2}) rotate(${ang})` });
+      r.append(el('line', { x1: -d / 2, y1: 0, x2: d / 2, y2: 0, class: 'leg' }));
+      r.append(el('rect', { x: -L / 2, y: -6.5, width: L, height: 13, rx: 3, class: 'diodebody' }));
+      r.append(el('rect', { x: L / 2 - 7, y: -6.5, width: 4, height: 13, class: 'diodestripe' }));
+      grp.append(r, plug(a), plug(b));
+    } else if (c.type === 'capacitor') {
+      const [a, b] = ps, m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const ang = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+      const full = Math.max(0, Math.min(1, (st.sim?.v || 0) / 9));
+      grp.append(el('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: 'leg' }));
+      const r = el('g', { transform: `translate(${m.x} ${m.y}) rotate(${ang})` });
+      r.append(el('circle', { cx: 0, cy: 0, r: 15, class: 'capbody' }));
+      r.append(el('path', { d: 'M3 -14.6A15 15 0 0 1 3 14.6L15 0Z', class: 'capstripe', transform: 'translate(0 0)' }));
+      r.append(el('text', { x: -6, y: 4, text: '+', class: 'capsign' }), el('text', { x: 9, y: 4, text: '−', class: 'capsign neg' }));
+      grp.append(r);
+      grp.append(el('rect', { x: m.x - 15, y: m.y + 19, width: 30, height: 4, rx: 2, class: 'capgauge bg' }));
+      grp.append(el('rect', { x: m.x - 15, y: m.y + 19, width: 30 * full, height: 4, rx: 2, class: 'capgauge' }));
+      grp.append(el('text', { x: m.x, y: m.y + 34, text: fmtF(c.props.c), class: 'pottext', 'text-anchor': 'middle' }));
+      grp.append(plug(a), plug(b));
     } else if (c.type === 'button') {
       const [a, b] = ps, m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, pr = !!c.props.pressed;
       grp.append(el('line', { x1: a.x, y1: a.y, x2: m.x, y2: m.y, class: 'leg' }), el('line', { x1: b.x, y1: b.y, x2: m.x, y2: m.y, class: 'leg' }));
@@ -291,6 +326,33 @@ export function createBoardView(host, cb = {}) {
       for (const [sx, sy] of [[-10, -10], [10, -10], [-10, 10], [10, 10]]) grp.append(el('circle', { cx: m.x + sx, cy: m.y + sy, r: 1.6, class: 'btnscrew' }));
       if (!pr) grp.append(el('circle', { cx: m.x + 1, cy: m.y + 2.5, r: 10, fill: '#000', opacity: 0.45 }));
       grp.append(el('circle', { cx: m.x, cy: m.y + (pr ? 1.5 : 0), r: pr ? 7 : 9.5, class: 'btncap' + (pr ? ' down' : '') }));
+      grp.append(plug(a), plug(b));
+    } else if (c.type === 'transistor' || (c.type === 'gate' && ps.length === 3) || c.type === 'switch') {
+      const body = potBody(c), [pa, pw, pb] = ps;
+      for (const p of ps) grp.append(el('line', { x1: p.x, y1: p.y, x2: p.x, y2: body.y + body.h, class: 'leg' }));
+      if (c.type === 'transistor') {
+        grp.append(el('path', { d: `M${body.x + 2} ${body.y + body.h}V${body.y + 12}A${(body.w - 4) / 2} 12 0 0 1 ${body.x + body.w - 2} ${body.y + 12}V${body.y + body.h}Z`, class: 'trbody' }));
+        grp.append(el('text', { x: pw.x, y: body.y + body.h - 6, text: 'NPN', class: 'pottext', 'text-anchor': 'middle' }));
+        [['C', pa], ['B', pw], ['E', pb]].forEach(([l, p]) => grp.append(el('text', { x: p.x, y: body.y + body.h + 14 + 0, text: l, class: 'pinlbl', 'text-anchor': 'middle' })));
+        if (st.sim?.state === 'sat' || st.sim?.state === 'act') grp.append(el('circle', { cx: pw.x, cy: body.y + 14, r: 3.2, class: st.sim.state === 'sat' ? 'trled sat' : 'trled' }));
+      } else if (c.type === 'gate') {
+        const hi = !!st.sim?.high;
+        grp.append(el('rect', { x: body.x, y: body.y, width: body.w, height: body.h, rx: 4, class: 'chipbody' }));
+        grp.append(el('text', { x: pw.x, y: body.y + 22, text: c.props.fn.toUpperCase(), class: 'chiptext', 'text-anchor': 'middle' }));
+        grp.append(el('circle', { cx: pb.x - 7, cy: body.y + 8, r: 3.4, class: 'chipled' + (hi ? ' hi' : '') }));
+        [['A', pa], ['B', pw], ['Y', pb]].forEach(([l, p]) => grp.append(el('text', { x: p.x, y: body.y + body.h + 14, text: l, class: 'pinlbl', 'text-anchor': 'middle' })));
+      } else {
+        const on = !!c.props.on;
+        grp.append(el('rect', { x: body.x, y: body.y, width: body.w, height: body.h, rx: 6, class: 'btnbody' }));
+        grp.append(el('line', { x1: pw.x, y1: body.y + body.h - 6, x2: on ? pb.x - 3 : pa.x + 3, y2: body.y + 10, class: 'swlever' + (on ? ' on' : '') }));
+        grp.append(el('text', { x: pa.x, y: body.y + body.h + 14, text: '−', class: 'pinlbl', 'text-anchor': 'middle' }), el('text', { x: pb.x, y: body.y + body.h + 14, text: '+', class: 'pinlbl', 'text-anchor': 'middle' }));
+      }
+      for (const p of ps) grp.append(plug(p));
+    } else if (c.type === 'gate') {
+      const [a, b] = ps, m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      grp.append(el('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: 'leg' }));
+      grp.append(el('rect', { x: m.x - 17, y: m.y - 9, width: 34, height: 18, rx: 4, class: 'chipbody' }));
+      grp.append(el('text', { x: m.x, y: m.y + 4, text: 'NOT', class: 'chiptext small', 'text-anchor': 'middle' }));
       grp.append(plug(a), plug(b));
     } else if (c.type === 'pot') {
       const body = potBody(c), [pa, pw, pb] = ps;
@@ -308,6 +370,8 @@ export function createBoardView(host, cb = {}) {
   function update(m) {
     model = m;
     const { circuit, sim } = m;
+    const bat = circuit.comps.find(c => c.type === 'battery'), bt = gStatic.querySelector('.battext');
+    if (bat && bt && bt.textContent !== fmt(bat.props.v, 'V')) bt.textContent = fmt(bat.props.v, 'V');
     clear(gBelow); clear(gComps); clear(gTop.parentNode === svg ? gTop : gTop);
     gTop.append(rubber);
     const gd = m.guides || {};
@@ -329,7 +393,7 @@ export function createBoardView(host, cb = {}) {
     const items = [];
     for (const c of circuit.comps) {
       const s = sim?.comps[c.id];
-      if (!s || !['wire', 'resistor', 'led', 'button'].includes(c.type)) continue;
+      if (!s || !['wire', 'resistor', 'led', 'button', 'diode', 'capacitor'].includes(c.type)) continue;
       if (c.type === 'button' && !c.props.pressed) continue;
       const [a, b] = pinPos(c);
       items.push({ key: c.id, d: `M${a.x} ${a.y}L${b.x} ${b.y}`, i: s.i });

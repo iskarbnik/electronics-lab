@@ -1,12 +1,14 @@
 // The lesson player: owns the circuit, the step state machine and the DOM of the lesson screen.
 import { COLS, TERMINALS, VIEW, stripOf, holesOfStrip, holePos, parseHole, nearestHole } from '../sim/board.js';
 import { simulate, usedHoles, getComp, clone, addComp, removeComp, voltageBetween } from '../sim/circuit.js';
-import { fmt } from '../sim/format.js';
+import { fmt, fmtF } from '../sim/format.js';
 import { buildCircuit } from '../lessons/engine.js';
 import { t, L, ltr, bidi, getLang, onLang } from '../i18n.js';
 import * as store from '../store.js';
 import { createBoardView, hitComp, compBox, stripBox, focusRect } from './boardView.js';
 import { createSchematicView } from './schematicView.js';
+import { createScope } from './scope.js';
+import { createTutor } from './tutorPanel.js';
 
 const ICON = {
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -14,9 +16,11 @@ const ICON = {
   fit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   chev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   x: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
+  help: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 9.5a2.6 2.6 0 1 1 3.6 2.4c-.8.4-1.1.9-1.1 1.6M12 16.6v.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
-const CHIPS = [100, 220, 330, 470, 1000, 2200, 4700, 10000];
+const CHIPS = [100, 220, 330, 470, 1000, 2200, 4700, 10000, 47000, 100000];
+const tri = s => (s.pins || []).length === 3;      // parts that take three holes in a row (pot, transistor, 3 pin gate, switch)
 const cleanV = v => (Math.abs(v) < 5e-4 ? 0 : v);
 const isTerm = h => h === 'BAT+' || h === 'BAT-';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -39,6 +43,7 @@ export function mountLesson(root, lesson, opts = {}) {
       <button class="iconbtn back" type="button">${ICON.back}</button>
       <div class="ltitle"><h1></h1><span class="lstep"></span></div>
       <button class="tbtn meterbtn" type="button" aria-pressed="false">${ICON.meter}<span></span></button>
+      <button class="tbtn tutorbtn" type="button">${ICON.help}<span></span></button>
       <button class="tbtn fitbtn" type="button">${ICON.fit}<span></span></button>
       <div class="pbar" role="progressbar"><i></i></div>
     </header>
@@ -54,6 +59,7 @@ export function mountLesson(root, lesson, opts = {}) {
         <button class="schemtoggle" type="button" aria-expanded="true"><span></span>${ICON.chev}</button>
         <div class="shost"></div>
       </section>
+      <section class="pane scopepane" hidden><div class="scopehost"></div><div class="scoperead" dir="ltr"></div></section>
     </main>
     <footer class="steppanel">
       <div class="stepbody"><div class="steptext"></div><div class="quiz"></div><div class="hint" role="status"></div></div>
@@ -70,6 +76,11 @@ export function mountLesson(root, lesson, opts = {}) {
   };
   if (!lesson.schematic) { E.schemPane.hidden = true; rootEl.classList.add('noschem'); }
   const board = createBoardView(E.bhost, { onTap, onPress });
+  const tutor = createTutor($('.boardpane'), () => ({ circuit, sim }));
+  $('.tutorbtn').addEventListener('click', () => tutor.toggle());
+  const scopePane = $('.scopepane'), scope = lesson.scope ? createScope($('.scopehost')) : null;
+  const scopeData = { t: [], a: [], b: null };
+  let scopeT = 0;
   const schem = lesson.schematic ? createSchematicView(E.shost, lesson.schematic, { onSelect: id => selectComp(id) }) : null;
 
   // ---------- state ----------
@@ -79,7 +90,7 @@ export function mountLesson(root, lesson, opts = {}) {
   let ui, selection, pending, probes, meterOn, done, quizState, hintOv, cardOpen = true, complete = false;
   let advanceTimer = 0, toastTimer = 0, cardKey = '', cardRefs = null, lastFocus = null;
   const cur = () => steps[stepIdx];
-  const newUi = () => ({ pressed: new Set(), selected: new Set(), tapped: new Set() });
+  const newUi = () => ({ pressed: new Set(), selected: new Set(), tapped: new Set(), toggled: new Set() });
 
   function enter(i) {
     clearTimeout(advanceTimer);
@@ -94,6 +105,7 @@ export function mountLesson(root, lesson, opts = {}) {
     if (passed.has(i) && (s.type === 'quiz' || s.type === 'explore')) { done = true; if (s.type === 'quiz') quizState = { picked: s.answer, right: true, wrong: false }; }
     store.setStep(lesson.id, i);
     sim = simulate(circuit);
+    scopeData.t.length = 0; scopeData.a.length = 0; scopeT = 0;
     evalDone();
     focusStep();
     renderAll();
@@ -103,7 +115,7 @@ export function mountLesson(root, lesson, opts = {}) {
     const s = cur(), boxes = [];
     const railPt = (strip, otherPin) => { const c = otherPin && parseHole(otherPin)?.col || 1; const p = holePos(strip + c) || holePos(strip + 1); return { x: p.x - 10, y: p.y - 10, w: 20, h: 20 }; };
     const stripFor = (strip, otherPin) => (/^[pq]/.test(strip) ? railPt(strip, otherPin) : stripBox(strip));
-    if (s.type === 'wire' || (s.type === 'place' && s.kind !== 'pot')) {
+    if (s.type === 'wire' || (s.type === 'place' && !tri(s))) {
       s.pins.forEach((p, k) => boxes.push(stripFor(stripOf(p), s.pins[1 - k])));
     } else if (s.type === 'place') {
       const a = holePos(s.pins[0]), b = holePos(s.pins[2]);
@@ -139,7 +151,7 @@ export function mountLesson(root, lesson, opts = {}) {
 
   function recalc() {
     sim = simulate(circuit);
-    for (const ev of sim.events) toast(t('toast.burn', { i: ltr(fmt(ev.i, 'A')) }));
+    for (const ev of sim.events) { toast(t('toast.burn', { i: ltr(fmt(ev.i, 'A')) })); store.setFlag('burned', true); }
     evalDone();
     renderAll();
   }
@@ -193,6 +205,7 @@ export function mountLesson(root, lesson, opts = {}) {
     if (!getComp(circuit, id)) return;
     selection = id; ui.selected.add(id); cardOpen = true; hintOv = null;
     const c = getComp(circuit, id);
+    if (c && c.type === 'switch') { c.props.on = !c.props.on; ui.toggled?.add(id); }
     if (c && c.type !== 'battery') { const b = compBox(c); board.setTarget(focusRect([b, { x: b.x, y: b.y + b.h + 120, w: b.w, h: 1 }])); }
     recalc();
   }
@@ -216,7 +229,7 @@ export function mountLesson(root, lesson, opts = {}) {
     const s = cur(), strips = s.pins.map(stripOf), used = usedHoles(circuit), strip = stripOf(hole);
     if (pending && hole === pending.hole) { pending = null; hintOv = null; return renderAll(); }
     if (!isTerm(hole) && used.has(hole)) return setHint('hint.occupied');
-    if (s.type === 'place' && s.kind === 'pot') {
+    if (s.type === 'place' && tri(s)) {
       if (strip !== strips[0]) return setHint('hint.wrongStrip');
       const p = parseHole(hole);
       const hs = [0, 1, 2].map(k => p.row + (p.col + k));
@@ -254,12 +267,12 @@ export function mountLesson(root, lesson, opts = {}) {
     const pick = (strip, canon) => (canon && stripOf(canon) === strip && free(canon) ? canon : holesOfStrip(strip).find(free) || null);
     if ((s.type === 'wire' || s.type === 'place') && !done) {
       const strips = s.pins.map(stripOf);
-      const idxs = s.kind === 'pot' ? [0] : pending ? [1 - pending.idx] : [0, 1];
+      const idxs = tri(s) ? [0] : pending ? [1 - pending.idx] : [0, 1];
       for (const k of idxs) {
         if (strips[k] !== undefined && !g.rings.some(r => r.strip === strips[k])) g.rings.push({ strip: strips[k], kind: 'target' });
       }
       g.pulse = pick(strips[idxs[0]], s.pins[idxs[0]]);
-      if (s.kind === 'pot') { const p = s.pins[0]; g.pulse = free(p) ? p : g.pulse; }
+      if (tri(s)) { const p = s.pins[0]; g.pulse = free(p) ? p : g.pulse; }
     } else if (s.type === 'measure' && !done) {
       const rs = stripOf(s.red), bs = stripOf(s.black);
       const onRed = probes.red && stripOf(probes.red) === rs;
@@ -280,6 +293,7 @@ export function mountLesson(root, lesson, opts = {}) {
     E.title.textContent = L(lesson.title);
     E.stepLbl.innerHTML = t('lesson.step', { n: ltr(stepIdx + 1), m: ltr(steps.length) });
     E.meterBtn.querySelector('span').textContent = t('lesson.meter');
+    $('.tutorbtn span').textContent = t('tutor.btn'); $('.tutorbtn').setAttribute('aria-label', t('tutor.title'));
     E.meterBtn.setAttribute('aria-pressed', String(meterOn));
     E.fitBtn.querySelector('span').textContent = t('lesson.fit');
     E.fitBtn.setAttribute('aria-label', t('lesson.fitAria'));
@@ -344,6 +358,8 @@ export function mountLesson(root, lesson, opts = {}) {
     if (c.type === 'resistor') return fmt(c.props.r, 'Ω');
     if (c.type === 'battery') return fmt(c.props.v, 'V');
     if (c.type === 'pot') return fmt(c.props.r, 'Ω');
+    if (c.type === 'capacitor') return fmtF(c.props.c);
+    if (c.type === 'gate') return c.props.fn.toUpperCase();
     return '';
   }
   function renderCard() {
@@ -360,6 +376,10 @@ export function mountLesson(root, lesson, opts = {}) {
     let status = '', bad = false;
     if (c.type === 'resistor' && st.hot) { status = t('card.hot'); bad = true; }
     else if (c.type === 'led') { status = c.burned ? t('card.burned') : st.lit ? t('card.lit') : t('card.off'); bad = c.burned; }
+    else if (c.type === 'gate') status = st.high ? t('card.high') : t('card.low');
+    else if (c.type === 'switch') status = c.props.on ? t('card.on') : t('card.offsw');
+    else if (c.type === 'transistor') status = t('card.tr.' + (st.state || 'off'));
+    else if (c.type === 'diode') status = st.conducting ? t('card.conducting') : t('card.blocking');
     else if (c.type === 'button') status = c.props.pressed ? t('card.pressed') : t('card.released');
     R.status.innerHTML = bidi(status); R.status.className = 'cstatus' + (bad ? ' bad' : '') + (status ? '' : ' empty');
     if (R.chips) R.chips.forEach(([b, v]) => b.classList.toggle('on', c.props.r === v));
@@ -401,7 +421,7 @@ export function mountLesson(root, lesson, opts = {}) {
     }
     const row2 = h('div', 'btnrow');
     const mkBtn = (label, enabled, fn, cls = '') => { const b = h('button', 'btn small ' + cls, label); b.type = 'button'; b.disabled = !enabled; b.addEventListener('click', fn); row2.append(b); };
-    if (c.type === 'led') mkBtn(t('card.flip'), flags.flip, () => { const cc = getComp(circuit, c.id); if (cc) { cc.pins = [cc.pins[1], cc.pins[0]]; recalc(); } });
+    if (c.type === 'led' || c.type === 'diode') mkBtn(t('card.flip'), flags.flip, () => { const cc = getComp(circuit, c.id); if (cc) { cc.pins = [cc.pins[1], cc.pins[0]]; recalc(); } });
     if (c.burned) mkBtn(t('card.replace'), true, () => { const cc = getComp(circuit, c.id); if (cc) { cc.burned = false; recalc(); } }, 'primary');
     if (c.type !== 'battery' && c.type !== 'wire' || flags.remove) mkBtn(t('card.remove'), flags.remove, () => { removeComp(circuit, c.id); selection = null; recalc(); }, 'danger');
     if (row2.children.length) ctl.append(row2);
@@ -420,7 +440,7 @@ export function mountLesson(root, lesson, opts = {}) {
   }
 
   function renderAll() {
-    renderHeader(); renderPanel(); renderMeter(); renderBanner(); renderCard(); renderBoard(); renderSchem(); renderComplete();
+    renderHeader(); renderPanel(); renderMeter(); renderBanner(); renderCard(); renderBoard(); renderSchem(); renderComplete(); tutor.refresh();
   }
 
   // ---------- wiring ----------
@@ -435,11 +455,31 @@ export function mountLesson(root, lesson, opts = {}) {
   });
   const off = onLang(() => { cardKey = ''; renderAll(); });
 
+  // Time passes only when a capacitor is on the board: every tick moves the capacitors on by real time.
+  const TICK_MS = 50;
+  const tick = setInterval(() => {
+    if (complete || document.hidden || !circuit.comps.some(c => c.type === 'capacitor')) return;
+    sim = simulate(circuit, { dt: TICK_MS / 1000, advance: true });
+    if (scope) {
+      scopeT += TICK_MS / 1000;
+      scopeData.t.push(scopeT); scopeData.a.push(voltageBetween(sim, lesson.scope.red, lesson.scope.black));
+      while (scopeData.t.length > 1 && scopeT - scopeData.t[0] > 30) { scopeData.t.shift(); scopeData.a.shift(); }
+      scopePane.hidden = false;
+      scope.draw({ ...scopeData, b: [null] }, lesson.scope.tdiv || 0.5, null, lesson.scope.vmax || 10);
+      $('.scoperead').innerHTML = ltr(`${esc(lesson.scope.label || '')} ${fmt(cleanV(scopeData.a.at(-1)), 'V')}`);
+    }
+    for (const ev of sim.events) toast(t('toast.burn', { i: ltr(fmt(ev.i, 'A')) }));
+    evalDone();
+    renderBoard(); renderSchem(); renderMeter(); renderCard();
+    E.nx.disabled = !stepDone(); E.nx.classList.toggle('ready', stepDone());
+    const hint = cur().type === 'do' && done && !E.hint.classList.contains('ok'); if (hint) renderPanel();
+  }, TICK_MS);
+
   const startStep = store.isDone(lesson.id) ? 0 : Math.min(store.getStep(lesson.id), steps.length - 1);
   enter(startStep);
 
   return {
-    destroy() { clearTimeout(advanceTimer); clearTimeout(toastTimer); off(); board.destroy(); schem?.destroy(); rootEl.remove(); },
+    destroy() { tutor.destroy(); clearInterval(tick); clearTimeout(advanceTimer); clearTimeout(toastTimer); off(); board.destroy(); schem?.destroy(); rootEl.remove(); },
     // for tests and automation
     debug: { get step() { return stepIdx; }, get circuit() { return circuit; }, get sim() { return sim; } },
   };
