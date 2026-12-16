@@ -447,12 +447,63 @@ async function phase5Check(cfg) {
   finally { await ctx.close(); }
 }
 
+// The multimeter and oscilloscope pages: they open ready, read the right value and react to the button.
+async function instrumentsCheck(cfg) {
+  const label = `${cfg.name}/meter-scope`;
+  const ctx = await browser.newContext(cfg.ctx);
+  const page = await ctx.newPage();
+  const problems = [];
+  page.on('console', m => { if (['error', 'warning'].includes(m.type())) problems.push(`console ${m.type()}: ${m.text()}`); });
+  page.on('pageerror', e => problems.push(`pageerror: ${e.message}`));
+  const wait = ms => page.waitForTimeout(ms);
+  const unwrapped = () => page.evaluate(() => {
+    const re = /(?<![\w.\/])-?\d+(?:[.,]\d+)?(?:\/\d+)?\s?(?:µA|mA|A|µV|mV|V|kΩ|MΩ|Ω|mW|W|µF|mF|F|s)(?![A-Za-z0-9µΩ])/, out = [];
+    const w = document.createTreeWalker(document.querySelector('.lab'), NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) { const e = n.parentElement; if (!e || e.closest('bdi,code,svg,textarea,pre,select,input,[dir=ltr]')) continue; const m = re.exec(n.nodeValue); if (m) out.push(m[0]); }
+    return out;
+  });
+  const reading = () => page.evaluate(() => parseFloat(document.querySelector('.meterread').textContent));
+  try {
+    await page.goto(BASE); await page.waitForSelector('.lrow', { state: 'attached' });
+    await page.click('.hsec[data-sec="tools"] > summary');
+    // multimeter: opens with the meter on and the probes on the divider
+    await page.click('a[href="#/meter"]'); await page.waitForSelector('.sandbox .meterread'); await wait(300);
+    if (await page.getAttribute('.meterbtn', 'aria-pressed') !== 'true') throw new Error('meter page: the meter is not on');
+    const v = await reading();
+    if (!(Math.abs(v - 3) < 0.1)) throw new Error(`meter page: expected about 3 V, read ${v}`);
+    if (await page.isVisible('.saveb')) throw new Error('meter page: save slots should be hidden');
+    if (cfg.lang === 'he') { const bad = await unwrapped(); if (bad.length) throw new Error('meter page: units outside a bidi run: ' + bad.join(', ')); }
+    if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('meter page: horizontal scroll');
+    // oscilloscope: opens with the scope shown; holding the button charges the capacitor
+    await page.evaluate(() => { location.hash = '#/scope'; }); await page.waitForSelector('.scopebox[open] .scopesvg'); await wait(300);
+    if (!(Math.abs(await reading()) < 0.1)) throw new Error('scope page: should start at 0 V');
+    const btn = await page.evaluate(() => { const c = __elab.page.debug.circuit.comps.find(x => x.id === 'S1'); return c.pins; });
+    const [pa, pb] = btn.map(holePos);
+    const mid = await page.evaluate(([x, y]) => { const q = new DOMPoint(x, y).matrixTransform(document.querySelector('.boardsvg').getScreenCTM()); return { x: q.x, y: q.y }; }, [(pa.x + pb.x) / 2, (pa.y + pb.y) / 2]);
+    let cdp;
+    if (cfg.touch) { cdp = await ctx.newCDPSession(page); await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [mid] }); }
+    else { await page.mouse.move(mid.x, mid.y); await page.mouse.down(); }
+    await wait(1500);
+    const high = await reading();
+    if (cfg.touch) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); else await page.mouse.up();
+    if (!(high > 2)) throw new Error(`scope page: holding the button should charge the capacitor, read ${high}`);
+    await wait(1500);
+    if (!((await reading()) < high)) throw new Error('scope page: the voltage should fall after letting go');
+    if (!(await page.$('.scopesvg polyline'))) throw new Error('scope page: no trace drawn');
+    if (cfg.lang === 'he') { const bad = await unwrapped(); if (bad.length) throw new Error('scope page: units outside a bidi run: ' + bad.join(', ')); }
+    if (problems.length) throw new Error(problems.join(' | '));
+    console.log(`  ok   ${label}`);
+  } catch (e) { fail(label, e.message.split('\n')[0]); await shot(page, label); }
+  finally { await ctx.close(); }
+}
+
 for (const cfg of CONFIGS) {
   console.log(cfg.name);
   for (const lesson of LESSONS) await playLesson(cfg, lesson);
   await labCheck(cfg);
   await pagesCheck(cfg);
   await phase5Check(cfg);
+  await instrumentsCheck(cfg);
 }
 console.log('offline');
 await offlineCheck();

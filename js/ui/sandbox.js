@@ -42,8 +42,25 @@ const EXAMPLES = [
     ['W5', 'wire', ['a4', 'b12'], {}], ['W6', 'wire', ['a8', 'b13'], {}], ['G1', 'gate', ['e12', 'e13', 'e14'], { fn: 'and' }], ['R1', 'resistor', ['a14', 'a17'], { r: 330 }], ['D1', 'led', ['b17', 'b18'], {}], ['W7', 'wire', ['a18', 'p-18'], {}]])],
 ];
 
+// Measuring tools that open on their own from the home screen: a ready circuit, the probes already
+// placed and the instrument already on. The learner can still change the circuit.
+export const INSTRUMENTS = {
+  meter: {
+    title: 'inst.meter', help: 'inst.meter.help', scope: false,
+    probes: { red: 'd6', black: 'p-12' },
+    start: () => build(powered(9), [['W1', 'wire', ['p+3', 'a3'], { color: 'red' }], ['R1', 'resistor', ['c3', 'c6'], { r: 2000 }], ['R2', 'resistor', ['b6', 'b9'], { r: 1000 }], ['W2', 'wire', ['a9', 'p-9'], { color: 'black' }]]),
+  },
+  scope: {
+    title: 'inst.scope', help: 'inst.scope.help', scope: true,
+    probes: { red: 'e9', black: 'p-15' },
+    start: () => build(powered(9), [['W1', 'wire', ['p+3', 'a3'], { color: 'red' }], ['S1', 'button', ['c3', 'd5'], {}], ['R1', 'resistor', ['c5', 'c9'], { r: 1000 }],
+      ['C1', 'capacitor', ['d9', 'd10'], { c: 0.001 }], ['W2', 'wire', ['a10', 'p-10'], { color: 'black' }], ['R2', 'resistor', ['b9', 'b13'], { r: 2200 }], ['W3', 'wire', ['a13', 'p-13'], { color: 'black' }]]),
+  },
+};
+
 export function mountSandbox(root, opts = {}) {
   const ch = opts.challenge || null;
+  const inst = !ch && opts.instrument ? INSTRUMENTS[opts.instrument] : null;
   const el = document.createElement('div');
   el.className = 'lab sandbox';
   el.innerHTML = `
@@ -80,17 +97,18 @@ export function mountSandbox(root, opts = {}) {
   // ---------- state ----------
   const loadCurrent = () => {
     if (ch) return ch.start();
+    if (inst) return inst.start();
     try { const c = JSON.parse(lsGet(KEY) || 'null'); if (c && Array.isArray(c.comps) && c.comps.some(x => x.type === 'battery')) return c; } catch { /* fall through */ }
     return powered(9);
   };
   let circuit = loadCurrent(), sim = simulate(circuit);
-  let tool = 'select', pending = null, selection = null, hintKey = '', meterOn = false, probes = { red: null, black: null };
+  let tool = 'select', pending = null, selection = null, hintKey = '', meterOn = !!inst, probes = inst ? { ...inst.probes } : { red: null, black: null };
   let dirty = true, needDraw = true, last = performance.now(), solved = false, checkNote = null, hintShown = false, checkDue = true, scopeT = 0;
   const opt = { wire: 'red', r: 470, led: 'red', cap: 1e-3, gate: 'and' };
   const hasCap = () => circuit.comps.some(c => c.type === 'capacitor');
   const scopeData = { t: [], a: [], b: [null] };
   const bat = () => getComp(circuit, 'BAT');
-  const persist = () => { if (!ch) lsSet(KEY, JSON.stringify({ comps: circuit.comps })); };
+  const persist = () => { if (!ch && !inst) lsSet(KEY, JSON.stringify({ comps: circuit.comps })); };
 
   const view = createBoardView(q('.bhost'), {
     onPress(id, down) { const c = getComp(circuit, id); if (!c || c.type !== 'button') return; c.props.pressed = down; changed(false); },
@@ -103,8 +121,8 @@ export function mountSandbox(root, opts = {}) {
   // ---------- texts ----------
   const toolName = k => (k === 'select' ? t('ard.tool.select') : t('part.' + k));
   function texts() {
-    E.title.textContent = ch ? L(ch.title) : t('sb.title');
-    E.sub.textContent = ch ? t('ch.title') : t('sb.sub');
+    E.title.textContent = ch ? L(ch.title) : inst ? t(inst.title) : t('sb.title');
+    E.sub.textContent = ch ? t('ch.title') : inst ? t('home.tools') : t('sb.sub');
     E.tutorbtn.firstElementChild.textContent = t('tutor.btn');
     E.batl.textContent = t('sb.battery'); E.meterBtn.textContent = t('sb.meter'); E.scopeSum.textContent = t('sb.scope');
     E.exlbl.textContent = t('sb.examples'); E.clearb.textContent = t('sb.clear'); E.saveb.textContent = t('sb.save'); E.loadb.textContent = t('sb.load');
@@ -160,7 +178,8 @@ export function mountSandbox(root, opts = {}) {
   function onTap(pt) {
     if (!pt) return;
     const hole = pt.hole || nearestHole(pt.x, pt.y, 10);
-    if (meterOn && hole && tool === 'select') return probeTap(hole);
+    // a tap that began on a part (such as letting go of a button) acts on that part, not as a probe tap
+    if (meterOn && hole && tool === 'select' && !pt.comp) return probeTap(hole);
     if (tool !== 'select' && hole) return placeTap(hole);
     const cid = pt.comp || (pt.hole ? null : hitComp(circuit, pt.x, pt.y, 10));
     const c = cid && getComp(circuit, cid);
@@ -221,14 +240,14 @@ export function mountSandbox(root, opts = {}) {
 
   // ---------- examples, clear, slots ----------
   E.sel.addEventListener('change', () => { const ex = EXAMPLES.find(x => x[0] === E.sel.value); if (!ex) return; replaceCircuit(ex[1]()); E.sel.value = ''; });
-  E.clearb.addEventListener('click', () => replaceCircuit(ch ? ch.start() : powered(bat()?.props.v ?? 9)));
-  function replaceCircuit(c) { circuit = c; selection = null; pending = null; probes = { red: null, black: null }; scopeData.t.length = 0; scopeData.a.length = 0; scopeT = 0; changed(); renderBatChips(); }
+  E.clearb.addEventListener('click', () => (inst ? replaceCircuit(inst.start(), inst.probes) : replaceCircuit(ch ? ch.start() : powered(bat()?.props.v ?? 9))));
+  function replaceCircuit(c, keepProbes) { circuit = c; selection = null; pending = null; probes = keepProbes ? { ...keepProbes } : { red: null, black: null }; scopeData.t.length = 0; scopeData.a.length = 0; scopeT = 0; changed(); renderBatChips(); }
   const slots = () => { try { return JSON.parse(lsGet(KEY_SLOTS) || '{}') || {}; } catch { return {}; } };
   function renderSlots() {
     const cur = E.slotsel.value || '1', sl = slots();
     E.slotsel.innerHTML = [1, 2, 3].map(n => `<option value="${n}">${esc(t('sb.slot', { n }))} (${esc(sl[n] ? sl[n].comps.length - 1 + '' : t('sb.empty'))})</option>`).join('');
     E.slotsel.value = cur;
-    E.saveb.hidden = E.loadb.hidden = E.slotsel.hidden = !!ch;
+    E.saveb.hidden = E.loadb.hidden = E.slotsel.hidden = !!(ch || inst);
   }
   E.saveb.addEventListener('click', () => { const sl = slots(); sl[E.slotsel.value] = { comps: clone(circuit).comps }; lsSet(KEY_SLOTS, JSON.stringify(sl)); renderSlots(); E.slotmsg.textContent = t('sb.saved'); });
   E.loadb.addEventListener('click', () => { const s = slots()[E.slotsel.value]; if (!s) return; replaceCircuit({ comps: clone(s).comps }); E.slotmsg.textContent = t('sb.loaded'); });
@@ -239,6 +258,7 @@ export function mountSandbox(root, opts = {}) {
   // ---------- challenge ----------
   const done = () => store.getFlag('ch:' + ch.id);
   function renderChallenge() {
+    if (inst) { E.chbox.hidden = false; E.chbox.innerHTML = `<div class="gtext">${bidi(t(inst.help))}</div>`; return; }
     if (!ch) { E.chbox.hidden = true; return; }
     E.chbox.hidden = false;
     const list = opts.challenges || [], i = list.findIndex(c => c.id === ch.id), nxt = list[i + 1];
@@ -291,6 +311,8 @@ export function mountSandbox(root, opts = {}) {
   // ---------- start ----------
   el.querySelector('.back').addEventListener('click', () => opts.onHome?.());
   const off = onLang(texts);
+  E.meterBtn.setAttribute('aria-pressed', String(meterOn));
+  if (inst?.scope) E.scopeBox.open = true;
   texts();
   if (ch && done()) { solved = true; renderChallenge(); }
   frame();
