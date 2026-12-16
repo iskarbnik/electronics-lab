@@ -28,6 +28,7 @@ const badgeCtx = () => makeCtx({ lessons: LESSONS, ardLessons: ARDUINO_LESSONS, 
 // Home sections are folded when the app starts. A section the learner opens stays open while the
 // app runs (kept in memory only), so coming back from a lesson does not fold it again.
 const openSections = new Set();
+const PAGE_TITLES = { tools: 'tools.title', parts: 'parts.title', quiz: 'quiz.title', badges: 'badges.title', sandbox: 'sb.title', meter: 'inst.meter', scope: 'inst.scope' };
 const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const section = (id, title, count, body) => `<details class="hsec" data-sec="${id}"${openSections.has(id) ? ' open' : ''}>
     <summary>${CHEV}<h2>${esc(title)}</h2>${count ? `<span class="hcount">${count}</span>` : ''}</summary>
@@ -83,6 +84,8 @@ function renderHome() {
     ${section('tools', t('home.tools'), '', `<ol class="lessons">
       <li><a class="lrow" href="#/tools"><span class="num">Ω</span><span class="lbody"><b>${esc(t('tools.title'))}</b><span>${esc(t('tools.sum'))}</span></span></a></li>
       <li><a class="lrow" href="#/parts"><span class="num">?</span><span class="lbody"><b>${esc(t('parts.title'))}</b><span>${esc(t('parts.sum'))}</span></span></a></li>
+      <li><a class="lrow" href="#/meter"><span class="num">V</span><span class="lbody"><b>${esc(t('inst.meter'))}</b><span>${esc(t('inst.meter.sum'))}</span></span></a></li>
+      <li><a class="lrow" href="#/scope"><span class="num">∿</span><span class="lbody"><b>${esc(t('inst.scope'))}</b><span>${esc(t('inst.scope.sum'))}</span></span></a></li>
     </ol>`)}
     <button class="btn ghost reset" type="button">${esc(t('home.reset'))}</button>
   </div>`;
@@ -109,19 +112,21 @@ function route() {
   if (player) { player.destroy(); player = null; }
   if (lab) { lab.destroy(); lab = null; }
   if (page) { page.destroy(); page = null; }
-  const pm = /^#\/(tools|parts|quiz|badges|sandbox)(?:\/([\w-]+))?$/.exec(location.hash);
+  const pm = /^#\/(tools|parts|quiz|badges|sandbox|meter|scope)(?:\/([\w-]+))?$/.exec(location.hash);
   if (pm) {
     const [, name, arg] = pm, challenge = name === 'sandbox' && arg ? CHALLENGES.find(c => c.id === arg) : null;
     if (arg && !challenge) { location.hash = '#/'; return; }
     document.body.classList.remove('in-lesson');
     app.innerHTML = ''; window.scrollTo(0, 0);
-    const titleKey = { tools: 'tools.title', parts: 'parts.title', quiz: 'quiz.title', badges: 'badges.title', sandbox: 'sb.title' }[name];
+    const titleKey = PAGE_TITLES[name];
     document.title = `${challenge ? L(challenge.title) : t(titleKey)} | ${t('app.name')}`;
     const common = { onHome: () => { location.hash = '#/'; } };
     page = { tools: () => mountTools(app, common), parts: () => mountParts(app, common),
       quiz: () => mountQuiz(app, { ...common, lessonLists: [LESSONS, ARDUINO_LESSONS, ESP32_LESSONS] }),
       badges: () => mountBadges(app, { ...common, makeCtx: badgeCtx }),
-      sandbox: () => mountSandbox(app, { ...common, challenge, challenges: CHALLENGES, onOpen: id => { location.hash = '#/sandbox/' + id; } }) }[name]();
+      sandbox: () => mountSandbox(app, { ...common, challenge, challenges: CHALLENGES, onOpen: id => { location.hash = '#/sandbox/' + id; } }),
+      meter: () => mountSandbox(app, { ...common, instrument: 'meter' }),
+      scope: () => mountSandbox(app, { ...common, instrument: 'scope' }) }[name]();
     pageName = name;
     return;
   }
@@ -151,7 +156,7 @@ function route() {
 
 onLang(() => {
   if (lab) document.title = `${t('ard.title')} | ${t('app.name')}`;
-  else if (page) document.title = `${t({ tools: 'tools.title', parts: 'parts.title', quiz: 'quiz.title', badges: 'badges.title', sandbox: 'sb.title' }[pageName])} | ${t('app.name')}`;
+  else if (page) document.title = `${t(PAGE_TITLES[pageName])} | ${t('app.name')}`;
   else if (!player) renderHome();
   else { const l = LESSONS.find(x => location.hash.endsWith(x.id)); if (l) document.title = `${L(l.title)} | ${t('app.name')}`; }
 });
